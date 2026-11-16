@@ -8,72 +8,91 @@ from tqdm import tqdm
 URL = "https://ci.86box.net/job/86Box/lastSuccessfulBuild/api/json"
 ROMS_URL = "https://github.com/86Box/roms.git"
 ASSETS_URL = "https://github.com/86Box/assets.git"
-BUILDTYPE = "macOS"
-ARCH = "arm64"
-ASSETS_PATH = "~/Library/Application Support/86Box"
+BUILDTYPE = "Windows"
+ARCH = "x64"
+ASSETS_PATH = ""
 INCLUDE_ASSETS = True
 
 
-# get and load request 
-print('Pulling latest build from Jenkins...')
-buildRequest = requests.get(URL)
-artifactJson = buildRequest.json()
-print('Jenkins pull complete.')
+# region functions
+def pullBuild():
+    buildRequest = requests.get(URL)
+    return buildRequest.json()
 
-# determine which version to pull
-for artifacts in artifactJson['artifacts']:
-    path = artifacts['relativePath']
+def determine_url(artifactJson):
+    for artifacts in artifactJson['artifacts']:
+        path = artifacts['relativePath']
+        foundBuild = False
 
-    if (BUILDTYPE in path) and (ARCH in path):
-        finalPath = path
-        break
+        if (BUILDTYPE in path) and (ARCH in path):
+            finalPath = path
+            foundBuild = True
+            break
 
-# download the determined version 
-# TODO: don't download if hash exists
-buildZip = requests.get(f'https://ci.86box.net/job/86Box/lastSuccessfulBuild/artifact/{finalPath}', stream=True)
-blockTotal = int(buildZip.headers.get('content-length', 0)) # total file size in bytes
+    if not(foundBuild):
+        raise Exception(f"Unable to find correct build for {BUILDTYPE}_{ARCH}")
+    else:
+        return f'https://ci.86box.net/job/86Box/lastSuccessfulBuild/artifact/{finalPath}'
 
-# show progress bar with tqdm
-with tqdm(total=blockTotal, unit='B', unit_scale=True, desc='Pulling latest build ') as pb:
-    with open('build.zip', 'wb') as f:
-        for data in buildZip.iter_content(1024): # 1024 is 1 kibybite
-            f.write(data)
-            pb.update(len(data))
+def download_file_with_pb(url, filename, download_message = 'Pulling latest build '):
+    buildZip = requests.get(url, stream=True)
+    blockTotal = int(buildZip.headers.get('content-length', 0)) # total file size in bytes
 
+    # show progress bar with tqdm
+    with tqdm(total=blockTotal, unit='B', unit_scale=True, desc=download_message) as pb:
+        with open(filename, 'wb') as f:
+            for data in buildZip.iter_content(1024): # 1024 is 1 kibybite
+                f.write(data)
+                pb.update(len(data))
 
-# unzip build
-if (BUILDTYPE != "macOS"):
-    with zipfile.ZipFile('build.zip', 'r') as buildZip:
-        for member in tqdm(buildZip.infolist(), desc='Extracting build '):
-            try:
-                buildZip.extract(member, '.')
-            except zipfile.error as e:
-                pass
-else:
-    # use native unzip command for mac build target
-    subprocess.run(['unzip', '-oq', 'build.zip'])
+def unzip(filename, pb_message = "Extracting build "):
+    # unzip build
+    if (BUILDTYPE != "macOS"):
+        with zipfile.ZipFile(filename, 'r') as buildZip:
+            for member in tqdm(buildZip.infolist(), desc=pb_message):
+                try:
+                    buildZip.extract(member, '.')
+                except zipfile.error as e:
+                    pass
+    else:
+        # use native unzip command for mac build target
+        subprocess.run(['unzip', '-oq', filename])
+    os.remove(filename)
 
-# remove zip artifact
-os.remove('build.zip')
+def clone():
+    if (ASSETS_PATH != ""):
+        os.chdir(os.path.expanduser(ASSETS_PATH))
 
-if (ASSETS_PATH != ""):
-    os.chdir(os.path.expanduser(ASSETS_PATH))
-
-# github roms stuff
-if os.path.isdir('roms'):
-    os.chdir('roms')
-    subprocess.run(['git', 'pull'])
-    os.chdir('..')
-else:
-    subprocess.run(['git', 'clone', ROMS_URL])
-
-
-# download assets if requested
-if INCLUDE_ASSETS:
-    if os.path.isdir('assets'):
-        os.chdir('assets')
+    # github roms stuff
+    if os.path.isdir('roms'):
+        os.chdir('roms')
         subprocess.run(['git', 'pull'])
         os.chdir('..')
     else:
-        subprocess.run(['git', 'clone', ASSETS_PATH])
+        subprocess.run(['git', 'clone', ROMS_URL])
+
+
+    # download assets if requested
+    if INCLUDE_ASSETS:
+        if os.path.isdir('assets'):
+            os.chdir('assets')
+            subprocess.run(['git', 'pull'])
+            os.chdir('..')
+        else:
+            subprocess.run(['git', 'clone', ASSETS_PATH])
         
+
+# endregion
+
+# region main stuff
+if (__name__ == '__main__'):
+    buildArtifact = pullBuild()
+    url = determine_url(buildArtifact)
+
+    # finally download
+    download_file_with_pb(url, 'build.zip')
+    unzip('build.zip')
+    clone()
+
+
+# endregion
