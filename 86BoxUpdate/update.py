@@ -8,16 +8,18 @@ from tqdm import tqdm
 URL = "https://ci.86box.net/job/86Box/lastSuccessfulBuild/api/json"
 ROMS_URL = "https://github.com/86Box/roms.git"
 ASSETS_URL = "https://github.com/86Box/assets.git"
-BUILDTYPE = "Windows"
+BUILDTYPE = "Linux"
 ARCH = "x64"
 ASSETS_PATH = ""
 INCLUDE_ASSETS = True
+filename = "build.zip"
 
 
 # region functions
 def pullBuild():
     buildRequest = requests.get(URL)
     return buildRequest.json()
+
 
 def determine_url(artifactJson):
     for artifacts in artifactJson['artifacts']:
@@ -34,6 +36,7 @@ def determine_url(artifactJson):
     else:
         return f'https://ci.86box.net/job/86Box/lastSuccessfulBuild/artifact/{finalPath}'
 
+
 def download_file_with_pb(url, filename, download_message = 'Pulling latest build '):
     buildZip = requests.get(url, stream=True)
     blockTotal = int(buildZip.headers.get('content-length', 0)) # total file size in bytes
@@ -45,9 +48,13 @@ def download_file_with_pb(url, filename, download_message = 'Pulling latest buil
                 f.write(data)
                 pb.update(len(data))
 
+
 def unzip(filename, pb_message = "Extracting build "):
     # unzip build
-    if (BUILDTYPE != "macOS"):
+    if (BUILDTYPE == "Linux"):
+        subprocess.run(['chmod', '+x', filename])
+
+    elif (BUILDTYPE == "Windows"):
         with zipfile.ZipFile(filename, 'r') as buildZip:
             for member in tqdm(buildZip.infolist(), desc=pb_message):
                 try:
@@ -57,7 +64,11 @@ def unzip(filename, pb_message = "Extracting build "):
     else:
         # use native unzip command for mac build target
         subprocess.run(['unzip', '-oq', filename])
-    os.remove(filename)
+
+    # linux is an appimage so its quite stupid to delete it lmfao
+    if (BUILDTYPE != "Linux"):
+        os.remove(filename)
+
 
 def clone():
     if (ASSETS_PATH != ""):
@@ -89,9 +100,13 @@ if (__name__ == '__main__'):
     buildArtifact = pullBuild()
     url = determine_url(buildArtifact)
 
+    # linux shit 
+    if (BUILDTYPE == "Linux"):
+        filename = "86Box.AppImage"
+
     # finally download
-    download_file_with_pb(url, 'build.zip')
-    unzip('build.zip')
+    download_file_with_pb(url, filename)
+    unzip(filename)
     clone()
 
 
